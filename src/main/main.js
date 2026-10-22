@@ -163,6 +163,29 @@ function createWindow() {
   const indexPath = path.join(__dirname, '../renderer/index.html');
   mainWindow.loadFile(indexPath);
 
+  // Security: never spawn app-privileged child windows from renderer content.
+  // A child created via window.open would inherit this window's preload bridge
+  // (sandbox:false parent), handing remote pages the full IPC surface including
+  // get-settings (all provider API keys). Delegate to the OS browser instead.
+  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+    try {
+      const parsed = new URL(url);
+      if (['http:', 'https:', 'mailto:'].includes(parsed.protocol)) {
+        shell.openExternal(url);
+      }
+    } catch (_) { /* malformed URL: ignore */ }
+    return { action: 'deny' };
+  });
+
+  // Security: block in-app navigation away from packaged app content.
+  mainWindow.webContents.on('will-navigate', (event, url) => {
+    try {
+      if (new URL(url).protocol !== 'file:') event.preventDefault();
+    } catch (_) {
+      event.preventDefault();
+    }
+  });
+
   mainWindow.on('closed', () => {
     mainWindow = null;
   });
