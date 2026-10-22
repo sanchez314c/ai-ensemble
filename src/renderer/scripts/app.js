@@ -472,8 +472,11 @@
     html = html.replace(/(?<!_)_([^_]+?)_(?!_)/g, '<em>$1</em>');
 
     html = html.replace(/\[(.+?)\]\((.+?)\)/g, function(match, text, url) {
-      if (/^(https?:\/\/|mailto:|#)/.test(url)) {
-        return '<a href="' + url + '" target="_blank" rel="noopener">' + text + '</a>';
+      // URL is already HTML-escaped by escapeHtml above; also reject quotes and
+      // whitespace so the value cannot break out of the href attribute
+      // (attribute-injection XSS) and only allow safe schemes.
+      if (/^(https?:\/\/|mailto:|#)/.test(url) && !/[\s"'<>]/.test(url)) {
+        return '<a href="' + url + '" target="_blank" rel="noopener noopener noreferrer">' + text + '</a>';
       }
       return text;
     });
