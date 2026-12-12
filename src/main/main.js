@@ -12,6 +12,28 @@ if (process.platform === 'linux') {
   app.commandLine.appendSwitch('no-sandbox');
 }
 
+// ── Window chrome ──
+// Who draws the frameless window's edge and shadow (see windowChrome.js):
+// Hyprland = compositor chrome (window IS the panel); everything else = app chrome
+// (renderer draws a rounded shadow inside a transparent margin).
+const { detectWindowChrome, usesAppDrawnResize, needsX11ForAppResize } = require('./windowChrome');
+const { RESIZE_EDGES, resizedBounds, sanitizeBounds } = require('./windowResize');
+const { execFilePort, HyprlandWindowControls } = require('./hyprlandControls');
+
+const windowChrome = detectWindowChrome(process.platform, process.env);
+const hyprlandControls =
+  windowChrome === 'compositor' ? new HyprlandWindowControls(execFilePort, process.pid) : null;
+
+// Native Wayland cannot move a window, so left/top app-drawn resize would fail.
+// Desktops that need app-drawn resize (GNOME, KDE...) run through XWayland instead.
+// Must run before app ready.
+if (needsX11ForAppResize(process.platform, process.env)) {
+  app.commandLine.appendSwitch('ozone-platform', 'x11');
+}
+
+// Matches the renderer's resize-handle MIN_SIZE (renderer/scripts/app.js).
+const MIN_WINDOW_SIZE = { width: 900, height: 600 };
+
 // ── Environment Variable Mapping ──
 const ENV_KEY_MAP = {
   anthropic: ['ANTHROPIC_API_KEY'],
@@ -147,7 +169,11 @@ function createWindow() {
     transparent: true,
     backgroundColor: '#00000000',
     hasShadow: false,
-    resizable: true,
+    // App-drawn chrome: the system border sits in the transparent margin, so the
+    // renderer's own grab strips on the visible edge do the resizing instead.
+    resizable: !usesAppDrawnResize(process.platform, windowChrome),
+    minWidth: MIN_WINDOW_SIZE.width,
+    minHeight: MIN_WINDOW_SIZE.height,
     roundedCorners: true,
     show: false,
     webPreferences: {
@@ -169,11 +195,48 @@ function createWindow() {
 }
 
 // Window control IPC handlers
-ipcMain.handle('window-minimize', () => { if (mainWindow) mainWindow.minimize(); });
-ipcMain.handle('window-maximize', () => {
+// On Hyprland the desktop's own commands do minimize/maximize (Electron's do nothing
+// there); anywhere else, or if the desktop command fails, Electron's calls apply.
+async function compositorAction(action) {
+  if (!hyprlandControls) return false;
+  try {
+    return await hyprlandControls[action]();
+  } catch {
+    return false;
+  }
+}
+
+ipcMain.handle('window-minimize', async () => {
+  if (await compositorAction('minimize')) return;
+  if (mainWindow) mainWindow.minimize();
+});
+ipcMain.handle('window-maximize', async () => {
+  if (await compositorAction('toggleMaximize')) return;
   if (mainWindow) mainWindow.isMaximized() ? mainWindow.unmaximize() : mainWindow.maximize();
 });
 ipcMain.handle('window-close', () => { if (mainWindow) mainWindow.close(); });
+ipcMain.handle('window-get-bounds', () => {
+  if (!mainWindow || mainWindow.isDestroyed()) return null;
+  return mainWindow.getBounds();
+});
+ipcMain.handle('window-set-bounds', (event, value) => {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  const bounds = sanitizeBounds(value, MIN_WINDOW_SIZE);
+  if (bounds) mainWindow.setBounds(bounds);
+});
+// App-drawn resize: renderer reports the edge and pointer delta; the pure resize
+// math lives in windowResize.js (main side, unit-tested) and bounds are validated.
+ipcMain.handle('window-resize', (event, value) => {
+  if (!mainWindow || mainWindow.isDestroyed()) return null;
+  const validEdges = RESIZE_EDGES;
+  const edge = value && typeof value.edge === 'string' && validEdges.includes(value.edge) ? value.edge : null;
+  const dx = typeof value.dx === 'number' && Number.isFinite(value.dx) ? Math.round(value.dx) : null;
+  const dy = typeof value.dy === 'number' && Number.isFinite(value.dy) ? Math.round(value.dy) : null;
+  if (!edge || dx === null || dy === null) return null;
+  const next = resizedBounds(mainWindow.getBounds(), edge, dx, dy, MIN_WINDOW_SIZE);
+  mainWindow.setBounds(next);
+  return next;
+});
 ipcMain.handle('open-external', async (event, url) => {
   const parsed = new URL(url);
   if (['http:', 'https:', 'mailto:'].includes(parsed.protocol)) {

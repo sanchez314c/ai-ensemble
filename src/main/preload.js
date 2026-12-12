@@ -1,6 +1,11 @@
 const { contextBridge, ipcRenderer } = require('electron');
+const { detectWindowChrome } = require('./windowChrome');
 
 contextBridge.exposeInMainWorld('api', {
+  // Window chrome: 'compositor' (Hyprland: window IS the panel) or 'app'
+  // (renderer draws the shadow margin). See src/main/windowChrome.js.
+  windowChrome: detectWindowChrome(process.platform, process.env),
+  platform: process.platform,
   // AI Query
   queryModels: (data) => ipcRenderer.invoke('query-models', data),
 
@@ -24,6 +29,9 @@ contextBridge.exposeInMainWorld('api', {
   windowMinimize: () => ipcRenderer.invoke('window-minimize'),
   windowMaximize: () => ipcRenderer.invoke('window-maximize'),
   windowClose: () => ipcRenderer.invoke('window-close'),
+  windowGetBounds: () => ipcRenderer.invoke('window-get-bounds'),
+  windowSetBounds: (bounds) => ipcRenderer.invoke('window-set-bounds', bounds),
+  windowResize: (edge, dx, dy) => ipcRenderer.invoke('window-resize', { edge, dx, dy }),
 
   // Shell
   openExternal: (url) => ipcRenderer.invoke('open-external', url),

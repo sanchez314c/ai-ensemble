@@ -2,6 +2,16 @@
 
 All notable changes to AI Ensemble are documented here.
 
+## [Unreleased] - 2026-12-11 — Window chrome fix (port of META Mover window fix)
+
+- Window chrome detection (`src/main/windowChrome.js`): Hyprland (HYPRLAND_INSTANCE_SIGNATURE or XDG_CURRENT_DESKTOP containing Hyprland) on Linux = compositor chrome; everything else = app chrome.
+- Compositor chrome (Hyprland): no transparent margin and no CSS shadow (`html.compositor-chrome` class added by the renderer); the window IS the panel.
+- App chrome (Ubuntu/GNOME, KDE, Windows, macOS): app-drawn soft rounded shadow inside a 40px transparent margin (`body::before` in main.css), shadow radius = panel radius (`--radius-xl`, 20px).
+- App chrome on Linux/Windows: system resize off (`resizable: false`); app-drawn resize grab strips on all 4 edges + 4 corners of the visible panel edge with correct cursors (`setupWindowChrome()` in renderer app.js; pure math in `src/main/windowResize.js` reached via `window-resize` IPC), min size 900x600 respected. Non-Hyprland Linux starts through XWayland (`ozone-platform=x11`). macOS keeps native resize.
+- Minimize/maximize on Hyprland via Hyprland commands addressed to the app's own window (matched by main-process pid, `src/main/hyprlandControls.js`: omarchy-hyprland-window-minimize, Lua dispatcher with classic fallback), falling back to Electron's minimize()/maximize() elsewhere or on failure. Close unchanged.
+- New IPC: `window-get-bounds`, `window-set-bounds`, `window-resize` (all bounds validated/clamped in main).
+- New tests (`node --test`, no new dependencies): tests/windowChrome.test.js, tests/windowResize.test.js, tests/hyprlandControls.test.js; `npm test` script added.
+
 ## [1.2.0] - 2026-03-08 19:30 — Multi-Provider Expansion
 
 ### New Providers (6 added)

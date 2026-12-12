@@ -175,6 +175,9 @@
     if (winMax) winMax.addEventListener('click', () => window.api.windowMaximize());
     if (winClose) winClose.addEventListener('click', () => window.api.windowClose());
 
+    // Window chrome + app-drawn resize
+    setupWindowChrome();
+
     // Keyboard shortcuts
     document.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') {
@@ -194,6 +197,114 @@
             break;
         }
       }
+    });
+  }
+
+  // ── Window chrome + app-drawn resize ──
+  // Ported from META Mover: on Hyprland (compositor chrome) the window IS the panel,
+  // so no margin/shadow (CSS html.compositor-chrome) and no app resize strips.
+  // Everywhere else on Linux/Windows the app draws its shadow inside a transparent
+  // margin and puts resize grab strips on the visible panel edge.
+  const PANEL_INSET = 40;   // must match body padding in main.css
+  const EDGE = 8;
+  const CORNER = 18;
+
+  const RESIZE_CURSORS = {
+    'top': 'ns-resize',
+    'bottom': 'ns-resize',
+    'left': 'ew-resize',
+    'right': 'ew-resize',
+    'top-left': 'nwse-resize',
+    'bottom-right': 'nwse-resize',
+    'top-right': 'nesw-resize',
+    'bottom-left': 'nesw-resize'
+  };
+
+  function resizeHandlePlacement(edge) {
+    var near = PANEL_INSET - EDGE / 2;
+    var cornerNear = PANEL_INSET - CORNER / 2;
+    switch (edge) {
+      case 'top':    return { top: near, left: PANEL_INSET + CORNER / 2, right: PANEL_INSET + CORNER / 2, height: EDGE };
+      case 'bottom': return { bottom: near, left: PANEL_INSET + CORNER / 2, right: PANEL_INSET + CORNER / 2, height: EDGE };
+      case 'left':   return { left: near, top: PANEL_INSET + CORNER / 2, bottom: PANEL_INSET + CORNER / 2, width: EDGE };
+      case 'right':  return { right: near, top: PANEL_INSET + CORNER / 2, bottom: PANEL_INSET + CORNER / 2, width: EDGE };
+      case 'top-left':      return { top: cornerNear, left: cornerNear, width: CORNER, height: CORNER };
+      case 'top-right':     return { top: cornerNear, right: cornerNear, width: CORNER, height: CORNER };
+      case 'bottom-left':   return { bottom: cornerNear, left: cornerNear, width: CORNER, height: CORNER };
+      case 'bottom-right':  return { bottom: cornerNear, right: cornerNear, width: CORNER, height: CORNER };
+    }
+    return {};
+  }
+
+  function setupWindowChrome() {
+    var api = window.api;
+    if (!api) return;
+
+    if (api.windowChrome === 'compositor') {
+      document.documentElement.classList.add('compositor-chrome');
+      return; // Hyprland: compositor draws the edge and resizes at the visible border.
+    }
+
+    // App-drawn chrome on Linux/Windows: system resize is off, so add grab strips.
+    var appDrawnResize = api.platform === 'linux' || api.platform === 'win32';
+    if (!appDrawnResize) return; // macOS keeps native resize.
+
+    var drag = null; // { edge, startX, startY, frame, lastX, lastY }
+
+    Object.keys(RESIZE_CURSORS).forEach(function(edge) {
+      var handle = document.createElement('div');
+      handle.dataset.resizeEdge = edge;
+      var style = handle.style;
+      style.position = 'fixed';
+      style.zIndex = '2147483647';
+      style.cursor = RESIZE_CURSORS[edge];
+      style.webkitAppRegion = 'no-drag';
+      var placement = resizeHandlePlacement(edge);
+      Object.keys(placement).forEach(function(key) {
+        style[key] = placement[key] + 'px';
+      });
+
+      handle.addEventListener('pointerdown', function(event) {
+        if (event.button !== 0) return;
+        event.preventDefault();
+        try { handle.setPointerCapture(event.pointerId); } catch (err) { /* capture is best-effort */ }
+        drag = {
+          edge: edge,
+          startX: event.screenX,
+          startY: event.screenY,
+          frame: null,
+          lastX: event.screenX,
+          lastY: event.screenY
+        };
+      });
+
+      handle.addEventListener('pointermove', function(event) {
+        if (!drag) return;
+        drag.lastX = event.screenX;
+        drag.lastY = event.screenY;
+        // The pure resize math (min-size clamp included) runs in the main process
+        // via window-resize; throttle to one call per frame.
+        if (drag.frame !== null) return;
+        drag.frame = requestAnimationFrame(function() {
+          drag.frame = null;
+          if (!drag) return;
+          window.api.windowResize(
+            drag.edge,
+            drag.lastX - drag.startX,
+            drag.lastY - drag.startY
+          );
+        });
+      });
+
+      var endDrag = function(event) {
+        if (drag && drag.frame !== null) cancelAnimationFrame(drag.frame);
+        drag = null;
+        try { if (handle.hasPointerCapture(event.pointerId)) handle.releasePointerCapture(event.pointerId); } catch (err) { /* already released */ }
+      };
+      handle.addEventListener('pointerup', endDrag);
+      handle.addEventListener('pointercancel', endDrag);
+
+      document.body.appendChild(handle);
     });
   }
 
