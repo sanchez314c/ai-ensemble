@@ -45,3 +45,6 @@ legacy/
 
 # Backup files
 *.backup.*
+!.env.example
+.venv/
+venv/
